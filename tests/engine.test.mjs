@@ -1,0 +1,18 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {Sim,DEFAULT,analyze,LABS} from '../www/engine.mjs';
+const run=(c={},ms=5000)=>{let s=new Sim(c);s.step(ms);return s};
+test('baseline U=.69; RM bound and RTA pass',()=>{let a=analyze(DEFAULT.tasks);assert.ok(Math.abs(a.u-.69)<1e-10);assert.ok(a.bound>a.u);assert.ok(a.rta.every(x=>x.pass))});
+test('EDF 10s baseline: no misses, sensor and DB and frames active',()=>{let s=run({},10000);assert.equal(s.stat.miss,0);assert.equal(s.stat.busy,6900);assert.ok(s.stat.dbCommit>0);assert.ok(s.stat.displayed>0);assert.ok(s.x>0);assert.equal(s.hit,false)});
+test('deterministic metrics and event trace',()=>{assert.deepEqual(run({seed:99},2000).snapshot(),run({seed:99},2000).snapshot())});
+test('all seven schedulers execute',()=>{for(let algorithm of ['RM','DM','EDF','LLF','FCFS','RR','FP'])assert.ok(run({algorithm},500).stat.completed>0)});
+test('overload produces deadline misses',()=>assert.ok(run({fault:'cpu',faultAt:500}).stat.miss>0));
+test('sensor fault induces stale reads',()=>assert.ok(run({fault:'sensor',faultAt:500}).stat.stale>0));
+test('network impairment increases delay and remote AoI',()=>{let a=run({mode:'remote'}),b=run({mode:'remote',fault:'network',faultAt:500});assert.ok(b.metrics().netLatency>a.metrics().netLatency);assert.ok(b.metrics().remoteAoi>a.metrics().remoteAoi)});
+test('query committed with valid row',()=>{let s=run({},250);s.transaction('LiDAR');s.step(30);assert.ok(s.queryResults.some(q=>q.valid&&Number.isFinite(q.value)))});
+test('transaction deadline enforced',()=>{let s=run({dbService:30,dbDeadline:2},500);assert.ok(s.stat.dbLate>0);assert.equal(s.stat.dbCommit,0)});
+test('OCC conflict abort',()=>{let s=run({dbPolicy:'OCC',dbConflict:1,dbService:10},100);s.transaction('write');s.transaction('write');s.step(30);assert.ok(s.stat.dbAbort>0)});
+test('mutex contention observed',()=>assert.ok(run({mutex:true,inherit:false,blocking:30},500).stat.blocked>0));
+test('emergency latch slows vehicle',()=>{let s=run({},1500);assert.ok(s.v>.5);s.emergency=true;s.step(2000);assert.equal(s.v,0)});
+test('admission rejects overload',()=>{let s=new Sim({admission:true,load:2});assert.equal(s.sporadic(),false);assert.equal(s.stat.admissionReject,1)});
+test('all 16 lab presets run',()=>{for(const l of LABS){let s=run(l[3],1000);assert.ok(Number.isFinite(s.metrics().cpu));assert.ok(s.stat.released>0)}});
+test('invalid configuration rejected',()=>{assert.throws(()=>new Sim({bw:0}));assert.throws(()=>new Sim({tasks:[]}));assert.throws(()=>new Sim({loss:1.1}))});
+test('queue drop ratio bounded',()=>{let s=run({bw:.01,queue:1,bitrate:10},2000);assert.ok(s.stat.netDrop>0);assert.ok(s.metrics().loss<=100)});

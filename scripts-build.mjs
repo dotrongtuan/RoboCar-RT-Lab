@@ -1,0 +1,1 @@
+import {cp,rm,writeFile} from 'node:fs/promises';await rm('dist',{recursive:true,force:true});await cp('www','dist',{recursive:true});await writeFile('dist/.nojekyll','');console.log('dist/ ready for static deployment');
